@@ -12,7 +12,7 @@ import (
 
 type Config = wire.Config
 type M = wire.M
-type Adapter struct{ *wire.Client }
+type Adapter struct{ httpClient *wire.Client }
 
 func New(c Config) (*Adapter, error) {
 	w, e := wire.New(c, "https://api.anthropic.com/v1", "X-Api-Key", "", http.Header{"Anthropic-Version": {"2023-06-01"}}, ai.Capabilities{Streaming: true, Tools: true, Structured: true})
@@ -75,7 +75,7 @@ type reply struct {
 
 func (a *Adapter) Generate(ctx context.Context, r ai.Request) (ai.Response, error) {
 	var x reply
-	id, e := a.JSON(ctx, r.Model, "/messages", body(r), &x)
+	id, e := a.httpClient.JSON(ctx, r.Model, "/messages", body(r), &x)
 	out := ai.Response{RequestID: id, Model: x.Model, FinishReason: x.Finish, Usage: ai.Usage{Input: x.Usage.Input, Output: x.Usage.Output, Cached: x.Usage.Cached}}
 	if e != nil {
 		return out, e
@@ -105,7 +105,7 @@ func stop(s string) error {
 func (a *Adapter) Stream(ctx context.Context, r ai.Request) (ai.Stream, error) {
 	b := body(r)
 	b["stream"] = true
-	res, e := a.Post(ctx, r.Model, "/messages", b)
+	res, e := a.httpClient.Post(ctx, r.Model, "/messages", b)
 	if e != nil {
 		return nil, e
 	}
@@ -208,4 +208,9 @@ func (a *Adapter) Stream(ctx context.Context, r ai.Request) (ai.Stream, error) {
 		}
 		return wire.Events(o, false), nil
 	}), nil
+}
+
+func (a *Adapter) Capabilities(model string) ai.Capabilities { return a.httpClient.Capabilities(model) }
+func (a *Adapter) Raw(ctx context.Context, model string, b json.RawMessage) (json.RawMessage, error) {
+	return a.httpClient.Raw(ctx, model, "/messages", true, b)
 }

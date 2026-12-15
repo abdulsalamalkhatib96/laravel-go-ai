@@ -162,7 +162,7 @@ func TestErrors(t *testing.T) {
 		{"anthropic", `{"stop_reason":"refusal"}`, ai.ErrRefused},
 		{"gemini", `{"promptFeedback":{"blockReason":"SAFETY"}}`, ai.ErrRefused},
 		{"", `{"choices":[{"message":{"content":"x"},"finish_reason":"length"}]}`, ai.ErrTruncated},
-		{"", `{"choices":[{"message":{"tool_calls":[{"id":"i","function":{"name":"x","arguments":"bad"}}]},"finish_reason":"tool_calls"}]}`, ai.ErrProvider},
+		{"", `{"choices":[{"message":{"tool_calls":[{"id":"i","function":{"name":"x","arguments":"bad"}}]},"finish_reason":"tool_calls"}]}`, ai.ErrStructured},
 	} {
 		c := client(t, v.kind, fixture(v.data), ai.Config{})
 		_, e := c.Generate(t.Context(), model, ai.Prompt("hi"))
@@ -294,5 +294,99 @@ func TestLive(t *testing.T) {
 				t.Fatal(e)
 			}
 		})
+	}
+}
+
+func TestToolFragments(t *testing.T) {
+	for _, kind := range []string{"openai", "anthropic"} {
+		data := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"x","arguments":"{\"id\":"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+		if kind == "anthropic" {
+			data = `data: {"type":"message_start","message":{"model":"test"}}
+
+data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"a","name":"x","input":{}}}
+
+data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"id\":1}"}}
+
+data: {"type":"content_block_stop"}
+
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+
+data: {"type":"message_stop"}
+
+`
+		}
+		c := client(t, kind, fixture(data), ai.Config{})
+		r := ai.Prompt("x")
+		r.Tools = []ai.Definition{{Name: "x", Input: ai.Schema(schema)}}
+		s, e := c.Stream(t.Context(), model, r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		v, e := s.Recv()
+		s.Close()
+		if e != nil || v.Call == nil || v.Call.ID != "a" || string(v.Call.Arguments) != `{"id":1}` {
+			t.Fatal(kind, e, v)
+		}
+	}
+}
+func TestFallbackAndRaw(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		json.NewDecoder(r.Body).Decode(&b)
+		n.Add(1)
+		if b["model"] == "m" {
+			w.WriteHeader(429)
+			return
+		}
+		fmt.Fprint(w, good)
+	}))
+	defer srv.Close()
+	p, e := openai.New(openai.Config{Key: "fixture", Endpoint: srv.URL, Transport: srv.Client().Transport, Models: map[string]ai.Capabilities{"m": {Text: true}, "other": {Text: true}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := ai.New(ai.Config{}, ai.ProviderRegistration{Name: "test", Provider: p})
+	if e != nil {
+		t.Fatal(e)
+	}
+	alt := ai.ModelRef{Provider: "test", Model: "other"}
+	o, e := c.GenerateWithFallback(t.Context(), model, alt, ai.Prompt("hi"), func(context.Context, ai.ModelRef, ai.ModelRef) bool { return true })
+	if e != nil || o.Source != alt || n.Load() != 2 {
+		t.Fatal(o, e)
+	}
+	if _, e = p.Raw(t.Context(), "other", []byte(`{"Model":"m"}`)); e != ai.ErrInvalid {
+		t.Fatal(e)
+	}
+	if _, e = p.Raw(t.Context(), "other", []byte("{}")); e != nil || n.Load() != 3 {
+		t.Fatal(e)
+	}
+}
+func TestStructuredContracts(t *testing.T) {
+	for _, v := range []struct{ kind, field, reply string }{
+		{"openai", "response_format", `{"choices":[{"message":{"content":"{\"id\":1}"},"finish_reason":"stop"}]}`},
+		{"anthropic", "output_config", `{"content":[{"type":"text","text":"{\"id\":1}"}],"stop_reason":"end_turn"}`},
+		{"gemini", "generationConfig", `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{\"id\":1}"}]}}]}`},
+	} {
+		c := client(t, v.kind, func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			if body[v.field] == nil {
+				t.Error("missing schema")
+			}
+			fmt.Fprint(w, v.reply)
+		}, ai.Config{})
+		req := ai.Prompt("x")
+		req.Schema = ai.Schema(schema)
+		out, e := c.Generate(t.Context(), model, req)
+		if e != nil || out.Text() != `{"id":1}` {
+			t.Fatal(v.kind, e)
+		}
 	}
 }

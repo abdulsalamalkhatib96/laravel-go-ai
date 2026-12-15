@@ -11,15 +11,19 @@ import (
 )
 
 type Metric struct {
-	Source  ModelRef
-	Elapsed time.Duration
-	Usage   Usage
-	Err     error
+	Estimated Cost
+	Source    ModelRef
+	Elapsed   time.Duration
+	Usage     Usage
+	Err       error
 }
 
 // Reserve is called for each attempt. A nil usage means consumption is unknown.
 type Reserve func(context.Context, ModelRef, int, int) (settle func(*Usage), err error)
 type Config struct {
+	Price                                                                  func(ModelRef) (Price, bool)
+	MaxInputTokens                                                         int
+	EstimateInput                                                          func(ModelRef, Request) int
 	Timeout                                                                time.Duration
 	MaxConcurrent, MaxInputBytes, MaxOutputBytes, MaxOutputTokens, Retries int
 	Reserve                                                                Reserve
@@ -47,7 +51,7 @@ func New(cfg Config, regs ...ProviderRegistration) (*Client, error) {
 	if cfg.MaxOutputTokens == 0 {
 		cfg.MaxOutputTokens = 1024
 	}
-	if len(regs) == 0 || cfg.Timeout < 0 || cfg.MaxConcurrent < 1 || cfg.MaxConcurrent > 65536 || cfg.MaxInputBytes < 1 || cfg.MaxOutputBytes < 1 || cfg.MaxOutputTokens < 1 || cfg.Retries < 0 || cfg.Retries > 5 {
+	if cfg.MaxInputTokens < 0 || cfg.MaxInputTokens > 0 && cfg.EstimateInput == nil || len(regs) == 0 || cfg.Timeout < 0 || cfg.MaxConcurrent < 1 || cfg.MaxConcurrent > 65536 || cfg.MaxInputBytes < 1 || cfg.MaxOutputBytes < 1 || cfg.MaxOutputTokens < 1 || cfg.Retries < 0 || cfg.Retries > 5 {
 		return nil, ErrInvalid
 	}
 	c := &Client{cfg, make(chan struct{}, cfg.MaxConcurrent), map[string]Provider{}}
@@ -139,6 +143,12 @@ func (c *Client) prepare(m ModelRef, r *Request, stream bool) (Provider, int, er
 	if e != nil || len(b) > c.cfg.MaxInputBytes {
 		return nil, 0, ErrInvalid
 	}
+	if c.cfg.MaxInputTokens > 0 {
+		n := c.cfg.EstimateInput(m, *r)
+		if n < 1 || n > c.cfg.MaxInputTokens {
+			return nil, 0, ErrBudget
+		}
+	}
 	return p, len(b), nil
 }
 
@@ -176,6 +186,12 @@ func (c *Client) run(parent context.Context, m ModelRef, n, maxOut int, fn func(
 				v := Metric{Source: m, Elapsed: time.Since(start), Err: e}
 				if u != nil {
 					v.Usage = *u
+				}
+				if c.cfg.Price != nil {
+					if price, ok := c.cfg.Price(m); ok {
+						amount, known := v.Usage.Estimate(price)
+						v.Estimated = Cost{amount, price.Currency, price.Date, known}
+					}
 				}
 				c.cfg.Observe(v)
 			}
@@ -218,7 +234,10 @@ func (c *Client) Generate(ctx context.Context, m ModelRef, r Request) (out Respo
 			return &out.Usage, e
 		}
 		b, e := json.Marshal(out.Parts)
-		if e != nil || len(out.Parts) == 0 {
+		if e != nil {
+			return &out.Usage, ErrStructured
+		}
+		if len(out.Parts) == 0 {
 			return &out.Usage, ErrProvider
 		}
 		if len(b) > c.cfg.MaxOutputBytes {
@@ -328,7 +347,17 @@ func (c *Client) Stream(ctx context.Context, m ModelRef, r Request) (Stream, err
 	return s, nil
 }
 func (s *managed) end(e error) (err error) {
-	s.once.Do(func() { err = s.Stream.Close(); s.mu.Lock(); u := s.usage; s.mu.Unlock(); s.done(&u, e) })
+	s.once.Do(func() {
+		err = s.Stream.Close()
+		s.mu.Lock()
+		u := s.usage
+		s.mu.Unlock()
+		if u == (Usage{}) {
+			s.done(nil, e)
+		} else {
+			s.done(&u, e)
+		}
+	})
 	return
 }
 func (s *managed) Close() error { return s.end(context.Canceled) }
@@ -337,7 +366,7 @@ func (s *managed) Recv() (Event, error) {
 	v.Source = s.source
 	s.left -= len(v.Text)
 	if v.Call != nil {
-		s.left -= len(v.Call.Arguments)
+		s.left -= len(v.Call.Arguments) + len(v.Call.Name) + len(v.Call.ID)
 	}
 	if s.left < 0 {
 		v = Event{Kind: Error, Source: s.source}
@@ -352,4 +381,12 @@ func (s *managed) Recv() (Event, error) {
 		s.end(e)
 	}
 	return v, e
+}
+
+// WithoutRetries shares the same concurrency limit and providers while
+// restricting each operation to a single provider attempt.
+func (c *Client) WithoutRetries() *Client {
+	copy := *c
+	copy.cfg.Retries = 0
+	return &copy
 }

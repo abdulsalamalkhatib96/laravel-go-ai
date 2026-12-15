@@ -32,6 +32,8 @@ const (
 
 type Principal struct{ Tenant, Subject string }
 type Proposal struct {
+	// Arguments is immutable untrusted JSON for object-level authorization.
+	Arguments    string
 	Principal    Principal
 	Name, CallID string
 	Risk         Risk
@@ -120,7 +122,7 @@ func (r *Registry) Execute(parent context.Context, p Principal, a ai.Call) (ai.R
 	}
 	ctx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
-	q := Proposal{p, a.Name, a.ID, t.Risk, sha256.Sum256(data)}
+	q := Proposal{Arguments: string(data), Principal: p, Name: a.Name, CallID: a.ID, Risk: t.Risk, Digest: sha256.Sum256(data)}
 	if !r.policy.Authorize(ctx, q) {
 		return zero, ErrDenied
 	}

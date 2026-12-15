@@ -11,7 +11,7 @@ import (
 
 type Config = wire.Config
 type M = wire.M
-type Adapter struct{ *wire.Client }
+type Adapter struct{ httpClient *wire.Client }
 
 func New(c Config) (*Adapter, error) {
 	w, e := wire.New(c, "https://generativelanguage.googleapis.com/v1beta", "X-Goog-Api-Key", "", http.Header{}, ai.Capabilities{Streaming: true, Structured: true, Embeddings: true})
@@ -91,7 +91,7 @@ func (x reply) response() (ai.Response, error) {
 }
 func (a *Adapter) Generate(ctx context.Context, r ai.Request) (ai.Response, error) {
 	var x reply
-	id, e := a.JSON(ctx, r.Model, "/models/"+r.Model+":generateContent", body(r), &x)
+	id, e := a.httpClient.JSON(ctx, r.Model, "/models/"+r.Model+":generateContent", body(r), &x)
 	if e != nil {
 		return ai.Response{}, e
 	}
@@ -105,7 +105,7 @@ func (a *Adapter) Generate(ctx context.Context, r ai.Request) (ai.Response, erro
 	return o, e
 }
 func (a *Adapter) Stream(ctx context.Context, r ai.Request) (ai.Stream, error) {
-	res, e := a.Post(ctx, r.Model, "/models/"+r.Model+":streamGenerateContent?alt=sse", body(r))
+	res, e := a.httpClient.Post(ctx, r.Model, "/models/"+r.Model+":streamGenerateContent?alt=sse", body(r))
 	if e != nil {
 		return nil, e
 	}
@@ -131,7 +131,7 @@ func (a *Adapter) Embed(ctx context.Context, r ai.EmbeddingRequest) (ai.Embeddin
 		requests = append(requests, v)
 	}
 	var x struct{ Embeddings []struct{ Values []float32 } }
-	_, e := a.JSON(ctx, r.Model, "/models/"+r.Model+":batchEmbedContents", M{"requests": requests}, &x)
+	_, e := a.httpClient.JSON(ctx, r.Model, "/models/"+r.Model+":batchEmbedContents", M{"requests": requests}, &x)
 	o := ai.EmbeddingResponse{Model: r.Model}
 	if e != nil {
 		return o, e
@@ -140,4 +140,9 @@ func (a *Adapter) Embed(ctx context.Context, r ai.EmbeddingRequest) (ai.Embeddin
 		o.Vectors = append(o.Vectors, v.Values)
 	}
 	return o, nil
+}
+
+func (a *Adapter) Capabilities(model string) ai.Capabilities { return a.httpClient.Capabilities(model) }
+func (a *Adapter) Raw(ctx context.Context, model string, b json.RawMessage) (json.RawMessage, error) {
+	return a.httpClient.Raw(ctx, model, "/models/"+model+":generateContent", false, b)
 }

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
+	"strings"
 	"time"
 )
 
@@ -99,11 +101,11 @@ type Response struct {
 }
 
 func (r Response) Text() string {
-	var s string
+	var s strings.Builder
 	for _, p := range r.Parts {
-		s += p.Text
+		s.WriteString(p.Text)
 	}
-	return s
+	return s.String()
 }
 
 type EmbeddingRequest struct {
@@ -145,8 +147,15 @@ type Price struct {
 }
 
 func (u Usage) Estimate(p Price) (float64, bool) {
-	if u.Input == nil || u.Output == nil || p.Currency == "" || p.Date == "" || p.InputPerMillion < 0 || p.OutputPerMillion < 0 {
+	if u.Input == nil || u.Output == nil || *u.Input < 0 || *u.Output < 0 || math.IsNaN(p.InputPerMillion+p.OutputPerMillion) || math.IsInf(p.InputPerMillion+p.OutputPerMillion, 0) || p.Currency == "" || p.Date == "" || p.InputPerMillion < 0 || p.OutputPerMillion < 0 {
 		return 0, false
 	}
 	return (float64(*u.Input)*p.InputPerMillion + float64(*u.Output)*p.OutputPerMillion) / 1e6, true
+}
+
+// Cost is an estimate based on a specific operator price table.
+type Cost struct {
+	Amount         float64
+	Currency, Date string
+	Known          bool
 }

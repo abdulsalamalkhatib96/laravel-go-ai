@@ -1,0 +1,19 @@
+# Configuration
+
+| Setting | Default | Semantics |
+| --- | --- | --- |
+| Timeout | 60s | Covers waiting, retries and streaming |
+| MaxConcurrent | 16 | Shared in-process slots per client |
+| MaxInputBytes / MaxOutputBytes | 1 MiB each | Normalized request and response limits |
+| MaxOutputTokens | 1024 | Per generation cap, lowered by Request.MaxTokens |
+| MaxInputTokens | disabled | Requires a model-aware EstimateInput for generation |
+| Retries | 0 | Up to five additional attempts on explicit 429 or 503 |
+| Transport | Go default | Inject only a trusted RoundTripper |
+
+Each adapter needs a Key and a Models map. Set only features confirmed for each actual model. Endpoint includes the API version prefix. Default endpoints are OpenAI /v1, Anthropic /v1 and Gemini /v1beta. Restrict overrides to trusted HTTPS origins. Never derive the endpoint, provider selection, keys, raw body or tool policy from end-user input. Transport hard caps are 8 MiB per response and 1 MiB per SSE frame. Set input limits at the HTTP boundary before decoding.
+
+Use Config.Reserve to atomically reserve per attempt using tenant identity from context, the model, normalized input bytes and output token cap. Its callback receives usage or unknown. Treat nil fields as unknown. For shared quotas use an application-controlled atomic store. Local limits cannot guarantee vendor billing limits. Bound embedding cost with input limits and Reserve. Use separate indexes per provider, model version and dimension. Re-embed before switching models.
+
+Config.Observe receives timing, usage, errors and optional Estimated cost. Supply Config.Price with dated per-million input/output rates and currency. The estimate uses only those two rates. Cached, reasoning, special tool fees and provider-specific accounting may require custom reconciliation. Track tool execution through a handler decorator. Callbacks must be concurrency safe. Do not log bodies or arguments.
+
+Retries use jitter and exponential backoff with Retry-After as a floor. No billing idempotency is implied. GenerateWithFallback requires an explicit authorization callback and one alternate model. It accepts only text or structured generation without tools after an explicit overload rejection. Recheck privacy, data residency and cost for the alternate. Source reports the selected model.

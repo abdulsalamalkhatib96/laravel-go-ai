@@ -50,6 +50,11 @@ func (s *stream) frame() (string, error) {
 	return "", errors.Join(io.ErrUnexpectedEOF, lost(s.ctx))
 }
 func (s *stream) Recv() (ai.Event, error) {
+	if !s.finished && s.ctx.Err() != nil {
+		s.finished = true
+		s.Close()
+		return ai.Event{Kind: ai.Error}, lost(s.ctx)
+	}
 	if s.finished {
 		return ai.Event{}, io.EOF
 	}
@@ -66,7 +71,9 @@ func (s *stream) Recv() (ai.Event, error) {
 	}
 	v := s.queue[0]
 	s.queue = s.queue[1:]
-	v.RequestID = s.id
+	if s.id != "" {
+		v.RequestID = s.id
+	}
 	if v.Kind == ai.Finish {
 		s.finished = true
 		s.Close()
@@ -92,6 +99,9 @@ func Events(r ai.Response, usage bool) []ai.Event {
 	}
 	if r.FinishReason != "" {
 		events = append(events, ai.Event{Kind: ai.Finish, FinishReason: r.FinishReason, Model: r.Model})
+	}
+	for i := range events {
+		events[i].RequestID = r.RequestID
 	}
 	return events
 }

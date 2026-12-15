@@ -125,3 +125,27 @@ func (c *Client) JSON(ctx context.Context, m, path string, b M, out any) (string
 	}
 	return ID(r), nil
 }
+
+// Raw uses a fixed generation path. Only trusted application code should
+// construct the body. Model selection cannot be overridden by the payload.
+func (c *Client) Raw(ctx context.Context, model, path string, inject bool, b json.RawMessage) (json.RawMessage, error) {
+	if !c.Capabilities(model).Text {
+		return nil, ai.ErrUnsupported
+	}
+	parsed, e := ai.ParseJSON(b)
+	m, ok := parsed.(map[string]any)
+	if e != nil || !ok {
+		return nil, ai.ErrInvalid
+	}
+	for k := range m {
+		if strings.EqualFold(k, "model") || strings.EqualFold(k, "stream") {
+			return nil, ai.ErrInvalid
+		}
+	}
+	if inject {
+		m["model"] = model
+	}
+	var out json.RawMessage
+	_, e = c.JSON(ctx, model, path, m, &out)
+	return out, e
+}

@@ -12,7 +12,7 @@ import (
 
 type Config = wire.Config
 type M = wire.M
-type Adapter struct{ *wire.Client }
+type Adapter struct{ httpClient *wire.Client }
 
 func New(c Config) (*Adapter, error) {
 	w, e := wire.New(c, "https://api.openai.com/v1", "Authorization", "Bearer ", http.Header{}, ai.Capabilities{Streaming: true, Tools: true, Structured: true, Embeddings: true})
@@ -92,7 +92,7 @@ type reply struct {
 
 func (a *Adapter) Generate(ctx context.Context, r ai.Request) (ai.Response, error) {
 	var x reply
-	id, e := a.JSON(ctx, r.Model, "/chat/completions", body(r), &x)
+	id, e := a.httpClient.JSON(ctx, r.Model, "/chat/completions", body(r), &x)
 	out := ai.Response{RequestID: id, Model: x.Model}
 	if e != nil {
 		return out, e
@@ -123,7 +123,7 @@ func (a *Adapter) Stream(ctx context.Context, r ai.Request) (ai.Stream, error) {
 	b := body(r)
 	b["stream"] = true
 	b["stream_options"] = M{"include_usage": true}
-	res, e := a.Post(ctx, r.Model, "/chat/completions", b)
+	res, e := a.httpClient.Post(ctx, r.Model, "/chat/completions", b)
 	if e != nil {
 		return nil, e
 	}
@@ -217,7 +217,7 @@ func (a *Adapter) Embed(ctx context.Context, r ai.EmbeddingRequest) (ai.Embeddin
 			Embedding []float32
 		}
 	}
-	_, e := a.JSON(ctx, r.Model, "/embeddings", b, &x)
+	_, e := a.httpClient.JSON(ctx, r.Model, "/embeddings", b, &x)
 	out := ai.EmbeddingResponse{Model: x.Model, Usage: x.Usage.value(), Vectors: make([][]float32, len(x.Data))}
 	if e != nil {
 		return out, e
@@ -229,4 +229,9 @@ func (a *Adapter) Embed(ctx context.Context, r ai.EmbeddingRequest) (ai.Embeddin
 		out.Vectors[v.Index] = v.Embedding
 	}
 	return out, nil
+}
+
+func (a *Adapter) Capabilities(model string) ai.Capabilities { return a.httpClient.Capabilities(model) }
+func (a *Adapter) Raw(ctx context.Context, model string, b json.RawMessage) (json.RawMessage, error) {
+	return a.httpClient.Raw(ctx, model, "/chat/completions", true, b)
 }

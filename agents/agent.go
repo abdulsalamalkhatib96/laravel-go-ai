@@ -59,6 +59,7 @@ func (a Agent) Run(parent context.Context, p tools.Principal, prompt string) (o 
 			o.Reason = Canceled
 		}
 	}()
+	client := a.Client.WithoutRetries()
 	r := ai.Prompt(prompt)
 	r.Tools = a.Registry.Definitions()
 	r.MaxTokens = a.OutputTokens
@@ -80,17 +81,25 @@ func (a Agent) Run(parent context.Context, p tools.Principal, prompt string) (o 
 		}
 		o.Calls++
 		o.Tokens += input + a.OutputTokens
-		v, e := a.Client.Generate(ctx, a.Model, r)
+		v, e := client.Generate(ctx, a.Model, r)
 		o.Response = v
 		if e != nil {
 			return o, e
+		}
+		if payload, _ := json.Marshal(v.Parts); len(payload) > a.MaxBytes-len(b) {
+			return o, ai.ErrBudget
 		}
 		u := v.Usage
 		if u.Input != nil && u.Output != nil {
 			if *u.Input < 0 || *u.Output < 0 || *u.Input > int64(remaining) || *u.Output > int64(remaining)-*u.Input {
 				return o, ai.ErrBudget
 			}
-			o.Tokens += int(*u.Input+*u.Output) - input - a.OutputTokens
+			used := int(*u.Input + *u.Output)
+			// Mixed accounting conventions can exclude cached or reasoning tokens.
+			if u.Cached != nil || u.Reasoning != nil {
+				used = max(used, input+a.OutputTokens)
+			}
+			o.Tokens += used - input - a.OutputTokens
 		}
 		var calls []ai.Call
 		for _, part := range v.Parts {
