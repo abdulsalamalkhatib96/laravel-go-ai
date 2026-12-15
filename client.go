@@ -153,6 +153,19 @@ func (c *Client) prepare(m ModelRef, r *Request, stream bool) (Provider, int, er
 	return p, len(b), nil
 }
 
+// Preserve provider errors and usage, but never replay attempts which may
+// have produced output or consumed tokens, even on a reported overload.
+func attemptResult(u *Usage, hasOutput bool, err error) (*Usage, error) {
+	if *u == (Usage{}) {
+		u = nil
+	}
+	var rejection *Failure
+	if (u != nil || hasOutput) && errors.As(err, &rejection) && (rejection.Kind == ErrTransient || rejection.Kind == ErrRateLimit) {
+		err = errors.Join(ErrAmbiguous, err)
+	}
+	return u, err
+}
+
 type doneFunc func(*Usage, error)
 
 func (c *Client) run(parent context.Context, m ModelRef, n, maxOut int, fn func(context.Context) (*Usage, error), stream bool) (doneFunc, error) {
@@ -203,7 +216,7 @@ func (c *Client) run(parent context.Context, m ModelRef, n, maxOut int, fn func(
 		}
 		report(u, e)
 		var f *Failure
-		if attempt >= c.cfg.Retries || !errors.As(e, &f) || (f.Kind != ErrRateLimit && f.Kind != ErrTransient) {
+		if attempt >= c.cfg.Retries || errors.Is(e, ErrAmbiguous) || !errors.As(e, &f) || (f.Kind != ErrRateLimit && f.Kind != ErrTransient) {
 			release()
 			return nil, e
 		}
@@ -229,7 +242,7 @@ func (c *Client) Generate(ctx context.Context, m ModelRef, r Request) (out Respo
 		out, e = p.Generate(ctx, r)
 		out.Source = m
 		if e != nil {
-			return nil, e
+			return attemptResult(&out.Usage, len(out.Parts) > 0, e)
 		}
 		if e = FinishError(out.FinishReason); e != nil {
 			return &out.Usage, e
@@ -270,6 +283,9 @@ func (c *Client) Generate(ctx context.Context, m ModelRef, r Request) (out Respo
 		}
 		return &out.Usage, e
 	}, false)
+	if err != nil {
+		out.Parts = nil
+	}
 	return
 }
 func (c *Client) Embed(ctx context.Context, m ModelRef, r EmbeddingRequest) (out EmbeddingResponse, err error) {
@@ -292,33 +308,37 @@ func (c *Client) Embed(ctx context.Context, m ModelRef, r EmbeddingRequest) (out
 		out, e = p.Embed(ctx, r)
 		out.Source = m
 		if e != nil {
-			return nil, e
+			return attemptResult(&out.Usage, len(out.Vectors) > 0, e)
 		}
 		if len(out.Vectors) != len(r.Input) {
-			return nil, ErrProvider
+			return attemptResult(&out.Usage, true, ErrProvider)
 		}
 		d := len(out.Vectors[0])
 		if d == 0 || r.Dimensions != 0 && r.Dimensions != d {
-			return nil, ErrProvider
+			return attemptResult(&out.Usage, true, ErrProvider)
 		}
 		if d > c.cfg.MaxOutputBytes/4/len(out.Vectors) {
 			out.Vectors = nil
-			return nil, ErrTruncated
+			return attemptResult(&out.Usage, true, ErrTruncated)
 		}
 		for _, v := range out.Vectors {
 			if len(v) != d {
-				return nil, ErrProvider
+				return attemptResult(&out.Usage, true, ErrProvider)
 			}
 			for _, value := range v {
 				if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
 					out.Vectors = nil
-					return nil, ErrProvider
+					return attemptResult(&out.Usage, true, ErrProvider)
 				}
 			}
 		}
 		out.Dimensions = d
 		return &out.Usage, nil
 	}, false)
+	if err != nil {
+		out.Vectors = nil
+		out.Dimensions = 0
+	}
 	return
 }
 
@@ -343,6 +363,11 @@ func (c *Client) Stream(ctx context.Context, m ModelRef, r Request) (Stream, err
 		callCtx = ctx
 		var e error
 		s.Stream, e = p.Stream(ctx, r)
+		if e != nil && s.Stream != nil {
+			_ = s.Stream.Close()
+			s.Stream = nil
+			return nil, errors.Join(ErrAmbiguous, e)
+		}
 		if s.Stream == nil && e == nil {
 			e = ErrProvider
 		}

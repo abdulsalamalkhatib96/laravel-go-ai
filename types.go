@@ -150,7 +150,11 @@ func (u Usage) Estimate(p Price) (float64, bool) {
 	if u.Input == nil || u.Output == nil || *u.Input < 0 || *u.Output < 0 || math.IsNaN(p.InputPerMillion+p.OutputPerMillion) || math.IsInf(p.InputPerMillion+p.OutputPerMillion, 0) || p.Currency == "" || p.Date == "" || p.InputPerMillion < 0 || p.OutputPerMillion < 0 {
 		return 0, false
 	}
-	return (float64(*u.Input)*p.InputPerMillion + float64(*u.Output)*p.OutputPerMillion) / 1e6, true
+	amount := (float64(*u.Input)*p.InputPerMillion + float64(*u.Output)*p.OutputPerMillion) / 1e6
+	if math.IsInf(amount, 0) || math.IsNaN(amount) {
+		return 0, false
+	}
+	return amount, true
 }
 
 // Cost is an estimate based on a specific operator price table.

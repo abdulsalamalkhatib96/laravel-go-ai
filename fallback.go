@@ -22,7 +22,7 @@ func (c *Client) GenerateWithFallback(ctx context.Context, primary, alternate Mo
 	defer cancel()
 	out, e := c.Generate(ctx, primary, r)
 	var f *Failure
-	if !errors.As(e, &f) || len(out.Parts) > 0 || f.Kind != ErrRateLimit && f.Kind != ErrTransient || !approve(ctx, primary, alternate) {
+	if errors.Is(e, ErrAmbiguous) || !errors.As(e, &f) || len(out.Parts) > 0 || f.Kind != ErrRateLimit && f.Kind != ErrTransient || !approve(ctx, primary, alternate) {
 		return out, e
 	}
 	return c.Generate(ctx, alternate, r)

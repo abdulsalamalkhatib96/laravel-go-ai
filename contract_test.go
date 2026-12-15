@@ -290,9 +290,15 @@ func TestLive(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if _, e = c.Generate(t.Context(), ai.ModelRef{Provider: "test", Model: name}, ai.Prompt("Reply with OK.")); e != nil {
-				t.Fatal(e)
+			start := time.Now()
+			response, err := c.Generate(t.Context(), ai.ModelRef{Provider: "test", Model: name}, ai.Prompt("Reply with exactly OK and nothing else."))
+			if err != nil {
+				t.Fatal(err)
 			}
+			if strings.TrimSpace(response.Text()) != "OK" {
+				t.Fatal("live response did not match the requested text")
+			}
+			t.Logf("provider=%s elapsed=%s exact_match=true", kind, time.Since(start))
 		})
 	}
 }
