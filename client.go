@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"regexp"
 	"sync"
@@ -300,13 +301,20 @@ func (c *Client) Embed(ctx context.Context, m ModelRef, r EmbeddingRequest) (out
 		if d == 0 || r.Dimensions != 0 && r.Dimensions != d {
 			return nil, ErrProvider
 		}
+		if d > c.cfg.MaxOutputBytes/4/len(out.Vectors) {
+			out.Vectors = nil
+			return nil, ErrTruncated
+		}
 		for _, v := range out.Vectors {
 			if len(v) != d {
 				return nil, ErrProvider
 			}
-		}
-		if d > c.cfg.MaxOutputBytes/4/len(out.Vectors) {
-			return nil, ErrTruncated
+			for _, value := range v {
+				if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
+					out.Vectors = nil
+					return nil, ErrProvider
+				}
+			}
 		}
 		out.Dimensions = d
 		return &out.Usage, nil

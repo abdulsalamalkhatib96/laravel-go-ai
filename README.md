@@ -59,4 +59,8 @@ With DEMO_TOKEN (at least 24 random characters), OPENAI_MODEL and OPENAI_API_KEY
 
 ## Verification
 
-[Contributing](CONTRIBUTING.md) lists offline tests, fuzzers, local TLS benchmarks and opt-in paid smoke tests. [Change history](CHANGELOG.md) tracks the unreleased API. Review the proposed license before redistribution.
+[Contributing](CONTRIBUTING.md) lists offline tests, fuzzers, local TLS benchmarks and opt-in paid smoke tests. [Change history](CHANGELOG.md) tracks the unreleased API. See [MIT license](LICENSE).
+
+## Configuration logging
+
+Formatting a connection or provider configuration with `fmt` or encoding it as JSON now produces a redacted value. Use explicit application configuration fields for persistence. Never log individual credentials or URLs.
