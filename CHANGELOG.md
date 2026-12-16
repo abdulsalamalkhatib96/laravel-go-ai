@@ -1,6 +1,6 @@
 # Change history
 
-## Unreleased
+## v0.1.0-alpha.1 — Alpha
 
 - Preserve usage across provider refusals, malformed outputs, overload responses and truncated streams. Check streamed tool identities and schemas before delivery. Stop canceled tools before journal claims. Report over-budget provider outcomes without discarding their error.
 

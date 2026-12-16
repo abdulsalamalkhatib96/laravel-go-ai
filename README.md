@@ -2,14 +2,14 @@
 
 A Go inference client and an experimental Laravel Go service. Choose a provider and model explicitly, consume text or SSE, validate structured JSON and run typed tools under your own authorization policy.
 
-**Development snapshot.** No release tag or live model certification. [Compatibility matrix](COMPATIBILITY.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [Troubleshooting](docs/troubleshooting.md)
+**v0.1.0-alpha.1 — Evaluation only.** No live model certification. [Release notes](docs/current-release.md) · [Compatibility matrix](COMPATIBILITY.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Try it without credentials
 
 Install Go 1.27.5 and run the following commands.
 
 ```sh
-git clone https://github.com/abdulsalamalkhatib96/laravel-go-ai.git
+git clone --branch v0.1.0-alpha.1 https://github.com/abdulsalamalkhatib96/laravel-go-ai.git
 cd laravel-go-ai
 go mod download
 go run ./examples/basic
@@ -18,7 +18,7 @@ go run ./examples/laravel
 go test ./...
 ```
 
-The examples decode a typed answer, execute a read-only tool and send a simulated request through the real Laravel router. They use local fixtures. A new consumer can use `go get github.com/abdulsalamalkhatib96/laravel-go-ai@main` and commit the resolved pseudo-version. Verify the chosen revision before deployment.
+The examples decode a typed answer, execute a read-only tool and send a simulated request through the real Laravel router. They use local fixtures. A new consumer can use `go get github.com/abdulsalamalkhatib96/laravel-go-ai@v0.1.0-alpha.1` and commit the resulting go.mod and go.sum. Verify the chosen revision before deployment.
 
 ## Generate text
 
@@ -59,7 +59,7 @@ With DEMO_TOKEN (at least 24 random characters), OPENAI_MODEL and OPENAI_API_KEY
 
 ## Verification
 
-[Contributing](CONTRIBUTING.md) lists offline tests, fuzzers, local TLS benchmarks and opt-in paid smoke tests. [Change history](CHANGELOG.md) tracks the unreleased API. See [MIT license](LICENSE).
+[Contributing](CONTRIBUTING.md) lists offline tests, fuzzers, local TLS benchmarks and opt-in paid smoke tests. [Change history](CHANGELOG.md) tracks the experimental API. See [MIT license](LICENSE).
 
 ## Configuration logging
 
