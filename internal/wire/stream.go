@@ -11,8 +11,16 @@ import (
 	"sync"
 )
 
+// AwaitUsage asks the stream to inspect at most one more SSE frame for
+// a usage trailer. The original failure remains terminal.
+type AwaitUsage struct{ Cause error }
+
+func (e *AwaitUsage) Error() string { return e.Cause.Error() }
+func (e *AwaitUsage) Unwrap() error { return e.Cause }
+
 type Decoder func(string) ([]ai.Event, error)
 type stream struct {
+	counters
 	ctx      context.Context
 	body     io.ReadCloser
 	scan     *bufio.Scanner
@@ -61,7 +69,18 @@ func (s *stream) Recv() (ai.Event, error) {
 	for len(s.queue) == 0 {
 		data, e := s.frame()
 		if e == nil {
+			if strings.Contains(data, `"usage`) {
+				s.capture(readUsage([]byte(data)))
+			}
 			s.queue, e = s.decode(data)
+			if trailer, ok := e.(*AwaitUsage); ok {
+				e = trailer.Cause
+				if next, readErr := s.frame(); readErr == nil {
+					s.capture(readUsage([]byte(next)))
+				} else {
+					e = errors.Join(e, readErr)
+				}
+			}
 		}
 		if e != nil {
 			s.finished = true

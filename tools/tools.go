@@ -122,18 +122,27 @@ func (r *Registry) Execute(parent context.Context, p Principal, a ai.Call) (ai.R
 	}
 	ctx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
+	if e := ctx.Err(); e != nil {
+		return zero, e
+	}
 	q := Proposal{Arguments: string(data), Principal: p, Name: a.Name, CallID: a.ID, Risk: t.Risk, Digest: sha256.Sum256(data)}
 	if !r.policy.Authorize(ctx, q) {
 		return zero, ErrDenied
 	}
 	var key string
 	if t.Risk != Read {
+		if e := ctx.Err(); e != nil {
+			return zero, e
+		}
 		key, ok = r.policy.Approve(ctx, q)
 		if !ok || key == "" {
 			return zero, ErrApproval
 		}
 		if !r.policy.Authorize(ctx, q) {
 			return zero, ErrDenied
+		}
+		if e := ctx.Err(); e != nil {
+			return zero, e
 		}
 		if e := r.journal.Claim(ctx, q, key); e != nil {
 			return zero, e

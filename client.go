@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -156,11 +158,15 @@ func (c *Client) prepare(m ModelRef, r *Request, stream bool) (Provider, int, er
 // Preserve provider errors and usage, but never replay attempts which may
 // have produced output or consumed tokens, even on a reported overload.
 func attemptResult(u *Usage, hasOutput bool, err error) (*Usage, error) {
+	var reported interface{ ReportedUsage() Usage }
+	if *u == (Usage{}) && errors.As(err, &reported) {
+		*u = reported.ReportedUsage()
+	}
 	if *u == (Usage{}) {
 		u = nil
 	}
 	var rejection *Failure
-	if (u != nil || hasOutput) && errors.As(err, &rejection) && (rejection.Kind == ErrTransient || rejection.Kind == ErrRateLimit) {
+	if !errors.Is(err, ErrAmbiguous) && (u != nil || hasOutput) && errors.As(err, &rejection) && (rejection.Kind == ErrTransient || rejection.Kind == ErrRateLimit) {
 		err = errors.Join(ErrAmbiguous, err)
 	}
 	return u, err
@@ -349,6 +355,8 @@ type managed struct {
 	source ModelRef
 	left   int
 	usage  Usage
+	ids    map[string]bool
+	tools  map[string]Schema
 	mu     sync.Mutex
 }
 
@@ -357,7 +365,10 @@ func (c *Client) Stream(ctx context.Context, m ModelRef, r Request) (Stream, err
 	if e != nil {
 		return nil, e
 	}
-	s := &managed{source: m, left: c.cfg.MaxOutputBytes}
+	s := &managed{source: m, left: c.cfg.MaxOutputBytes, ids: map[string]bool{}, tools: map[string]Schema{}}
+	for _, d := range r.Tools {
+		s.tools[d.Name] = slices.Clone(d.Input)
+	}
 	var callCtx context.Context
 	s.done, e = c.run(ctx, m, n, r.MaxTokens, func(ctx context.Context) (*Usage, error) {
 		callCtx = ctx
@@ -371,7 +382,7 @@ func (c *Client) Stream(ctx context.Context, m ModelRef, r Request) (Stream, err
 		if s.Stream == nil && e == nil {
 			e = ErrProvider
 		}
-		return nil, e
+		return attemptResult(&s.usage, false, e)
 	}, true)
 	if e != nil {
 		return nil, e
@@ -385,6 +396,11 @@ func (s *managed) end(e error) (err error) {
 		s.mu.Lock()
 		u := s.usage
 		s.mu.Unlock()
+		if reporter, ok := s.Stream.(interface{ ReportedUsage() Usage }); ok {
+			if actual := reporter.ReportedUsage(); actual != (Usage{}) {
+				u = actual
+			}
+		}
 		if u == (Usage{}) {
 			s.done(nil, e)
 		} else {
@@ -397,6 +413,12 @@ func (s *managed) Close() error { return s.end(context.Canceled) }
 func (s *managed) Recv() (Event, error) {
 	v, e := s.Stream.Recv()
 	v.Source = s.source
+	if e == nil && v.Kind == Finish {
+		e = FinishError(v.FinishReason)
+	}
+	if e == nil && v.Kind == ToolCallDelta && v.Call == nil {
+		e = ErrProvider
+	}
 	s.left -= len(v.Text)
 	if v.Call != nil {
 		s.left -= len(v.Call.Arguments) + len(v.Call.Name) + len(v.Call.ID)
@@ -405,10 +427,23 @@ func (s *managed) Recv() (Event, error) {
 		v = Event{Kind: Error, Source: s.source}
 		e = ErrTruncated
 	}
+	if e == nil && v.Call != nil {
+		a := v.Call
+		if v.Kind != ToolCallDelta || a.ID == "" || v.Text != "" || s.ids[a.ID] {
+			e = ErrProvider
+		} else if schema, ok := s.tools[a.Name]; !ok || schema.Validate(a.Arguments) != nil {
+			e = ErrStructured
+		} else {
+			s.ids[a.ID] = true
+		}
+	}
 	if v.Kind == UsageEvent {
 		s.mu.Lock()
 		s.usage = v.Usage
 		s.mu.Unlock()
+	}
+	if e != nil && !errors.Is(e, io.EOF) {
+		v = Event{Kind: Error, Source: s.source, RequestID: v.RequestID}
 	}
 	if e != nil || v.Kind == Finish {
 		s.end(e)

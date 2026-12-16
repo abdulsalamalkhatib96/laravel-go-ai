@@ -97,14 +97,15 @@ func (a *Adapter) Generate(ctx context.Context, r ai.Request) (ai.Response, erro
 	if e != nil {
 		return out, e
 	}
+	if x.Usage != nil {
+		out.Usage = x.Usage.value()
+	}
 	if len(x.Choices) != 1 {
 		return out, ai.ErrProvider
 	}
 	c := x.Choices[0]
 	out.FinishReason = c.Finish
-	if x.Usage != nil {
-		out.Usage = x.Usage.value()
-	}
+
 	if c.Message.Refusal != "" {
 		return out, ai.ErrRefused
 	}
@@ -176,6 +177,9 @@ func decoder(defs []ai.Definition) wire.Decoder {
 			}
 			finish = c.Finish
 			if e := ai.FinishError(finish); e != nil {
+				if x.Usage == nil {
+					return nil, &wire.AwaitUsage{Cause: e}
+				}
 				return nil, e
 			}
 			if finish != "" {

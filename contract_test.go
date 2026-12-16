@@ -284,16 +284,16 @@ func TestLive(t *testing.T) {
 				p, e = gemini.New(cfg)
 			}
 			if e != nil {
-				t.Fatal(e)
+				t.Fatal("invalid live configuration")
 			}
-			c, e := ai.New(ai.Config{}, ai.ProviderRegistration{Name: "test", Provider: p})
+			c, e := ai.New(ai.Config{Retries: 0, MaxOutputTokens: 48, Timeout: 30 * time.Second}, ai.ProviderRegistration{Name: "test", Provider: p})
 			if e != nil {
-				t.Fatal(e)
+				t.Fatal("invalid live configuration")
 			}
 			start := time.Now()
 			response, err := c.Generate(t.Context(), ai.ModelRef{Provider: "test", Model: name}, ai.Prompt("Reply with exactly OK and nothing else."))
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal("provider request failed")
 			}
 			if strings.TrimSpace(response.Text()) != "OK" {
 				t.Fatal("live response did not match the requested text")

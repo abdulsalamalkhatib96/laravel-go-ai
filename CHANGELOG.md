@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve usage across provider refusals, malformed outputs, overload responses and truncated streams. Check streamed tool identities and schemas before delivery. Stop canceled tools before journal claims. Report over-budget provider outcomes without discarding their error.
+
 - Discard invalid generation and embedding results, settle reported usage after partial failures and prevent retry or fallback on ambiguous requests. Reject non-finite cost estimates.
 
 - Added model registration, usage and budget hooks, bounded streaming, strict JSON validation and embeddings.

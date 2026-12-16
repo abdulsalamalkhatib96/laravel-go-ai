@@ -7,6 +7,7 @@ import (
 	"errors"
 	ai "github.com/abdulsalamalkhatib96/laravel-go-ai"
 	"github.com/abdulsalamalkhatib96/laravel-go-ai/tools"
+	"math"
 	"slices"
 	"time"
 )
@@ -83,16 +84,11 @@ func (a Agent) Run(parent context.Context, p tools.Principal, prompt string) (o 
 		o.Tokens += input + a.OutputTokens
 		v, e := client.Generate(ctx, a.Model, r)
 		o.Response = v
-		if e != nil {
-			return o, e
-		}
-		if payload, _ := json.Marshal(v.Parts); len(payload) > a.MaxBytes-len(b) {
-			return o, ai.ErrBudget
-		}
 		u := v.Usage
 		if u.Input != nil && u.Output != nil {
-			if *u.Input < 0 || *u.Output < 0 || *u.Input > int64(remaining) || *u.Output > int64(remaining)-*u.Input {
-				return o, ai.ErrBudget
+			capacity := int64(math.MaxInt - (a.MaxTokens - remaining))
+			if *u.Input < 0 || *u.Output < 0 || *u.Input > capacity || *u.Output > capacity-*u.Input {
+				return o, errors.Join(ai.ErrBudget, e)
 			}
 			used := int(*u.Input + *u.Output)
 			// Mixed accounting conventions can exclude cached or reasoning tokens.
@@ -100,6 +96,15 @@ func (a Agent) Run(parent context.Context, p tools.Principal, prompt string) (o 
 				used = max(used, input+a.OutputTokens)
 			}
 			o.Tokens += used - input - a.OutputTokens
+			if used > remaining {
+				return o, errors.Join(ai.ErrBudget, e)
+			}
+		}
+		if e != nil {
+			return o, e
+		}
+		if payload, _ := json.Marshal(v.Parts); len(payload) > a.MaxBytes-len(b) {
+			return o, ai.ErrBudget
 		}
 		var calls []ai.Call
 		for _, part := range v.Parts {

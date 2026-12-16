@@ -64,6 +64,9 @@ type reply struct {
 
 func (x reply) response() (ai.Response, error) {
 	o := ai.Response{Model: x.ModelVersion, RequestID: x.ResponseID}
+	if u := x.UsageMetadata; u != nil {
+		o.Usage = ai.Usage{Input: u.PromptTokenCount, Output: u.CandidatesTokenCount, Cached: u.CachedContentTokenCount, Reasoning: u.ThoughtsTokenCount}
+	}
 	if x.PromptFeedback.BlockReason != "" {
 		return o, ai.ErrRefused
 	}
@@ -72,9 +75,7 @@ func (x reply) response() (ai.Response, error) {
 	}
 	c := x.Candidates[0]
 	o.FinishReason = c.FinishReason
-	if u := x.UsageMetadata; u != nil {
-		o.Usage = ai.Usage{Input: u.PromptTokenCount, Output: u.CandidatesTokenCount, Cached: u.CachedContentTokenCount, Reasoning: u.ThoughtsTokenCount}
-	}
+
 	for _, p := range c.Content.Parts {
 		if p.Thought || p.Text == "" {
 			return o, ai.ErrUnsupported

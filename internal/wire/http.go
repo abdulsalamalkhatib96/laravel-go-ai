@@ -70,7 +70,7 @@ func (c *Client) Post(ctx context.Context, model, path string, b M) (*http.Respo
 	if res.StatusCode == 200 {
 		return res, nil
 	}
-	res.Body.Close()
+	defer res.Body.Close()
 	f := &ai.Failure{Kind: ai.ErrProvider, Status: res.StatusCode}
 	switch res.StatusCode {
 	case 400, 422:
@@ -90,7 +90,7 @@ func (c *Client) Post(ctx context.Context, model, path string, b M) (*http.Respo
 	} else if t, e := http.ParseTime(v); e == nil {
 		f.RetryAfter = max(0, time.Until(t))
 	}
-	return nil, f
+	return nil, rejected(ctx, res.Body, f)
 }
 func lost(ctx context.Context) error {
 	if ctx.Err() != nil {
